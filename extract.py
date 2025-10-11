@@ -64,13 +64,132 @@ def standardize_quantity(value: float, unit: str) -> Tuple[float, str]:
     if unit in ['count', 'pcs', 'pack', 'packs', 'ct', 'bottle', 'bottles', 'unit', 'units', 'ea', 'each']:
         return value, 'count'
 
-    return value, unit  # Return original if no conversion found
+    return value, unit
+
+
+def extract_brand_and_object(item_name: str) -> Tuple[str, str]:
+    """Extract brand name and core object type from item name.
+    
+    Brand: First 1-2 capitalized words at the start
+    Object: Core product description (2-4 words max, stripped of extra details)
+    
+    Example: "NPG Dried Lotus Seeds 16 Oz, Uncooked..." -> Brand: "NPG", Object: "Dried Lotus Seeds"
+    """
+    if not isinstance(item_name, str) or not item_name.strip():
+        return "", ""
+    
+    item_name = item_name.strip()
+    
+    # Remove common trailing phrases that add extra context
+    trailing_phrases = [
+        r',\s*.*$',  # Remove everything after comma
+        r'\s+-\s+.*$',  # Remove everything after dash
+        r'\s+for\s+.*$',  # Remove "for ..." usage descriptions
+        r'\s+with\s+.*$',  # Remove "with ..." descriptions
+        r'\s+in\s+.*$',  # Remove "in ..." descriptions
+        r'\s+perfect\s+.*$',  # Remove "perfect ..." descriptions
+        r'\|\s*.*$',  # Remove everything after pipe
+    ]
+    
+    cleaned_name = item_name
+    for pattern in trailing_phrases:
+        cleaned_name = re.sub(pattern, '', cleaned_name, flags=re.IGNORECASE)
+    
+    # Common descriptor words that are not brand names
+    non_brand_descriptors = {
+        'organic', 'fresh', 'pure', 'natural', 'premium', 'extra', 'super',
+        'whole', 'raw', 'free', 'homemade', 'artisan', 'authentic', 'original',
+        'traditional', 'classic', 'deluxe', 'special', 'gourmet', 'imported',
+        'best', 'quality', 'grade', 'dried', 'frozen', 'canned', 'instant',
+        'uncooked', 'cooked', 'roasted', 'salted', 'unsalted', 'sweet', 'spicy'
+    }
+    
+    words = cleaned_name.split()
+    
+    if len(words) == 0:
+        return "", ""
+    
+    if len(words) == 1:
+        return "", words[0]
+    
+    # Identify brand: first 1-2 capitalized words that aren't descriptors
+    brand_words = []
+    brand_end_idx = 0
+    
+    for i, word in enumerate(words[:3]):  # Check first 3 words max
+        word_lower = word.lower()
+        
+        # Stop if we hit a descriptor or all lowercase word
+        if word_lower in non_brand_descriptors or not word[0].isupper():
+            brand_end_idx = i
+            break
+        
+        # Check if word looks like a brand (capitalized, short abbreviation, or proper noun)
+        if word[0].isupper():
+            # All caps likely acronym brand (NPG, HP, IBM)
+            if word.isupper() and len(word) <= 5:
+                brand_words.append(word)
+            # Title case proper noun
+            elif len(word) > 1 and not word.isupper():
+                brand_words.append(word)
+                # Usually brand is just 1-2 words, if we have 2, stop
+                if len(brand_words) >= 2:
+                    brand_end_idx = i + 1
+                    break
+            # Single capital letter (unusual for brand)
+            elif len(word) == 1:
+                brand_words.append(word)
+        
+        brand_end_idx = i + 1
+    
+    # If we grabbed too many words as brand, limit to 2
+    if len(brand_words) > 2:
+        brand_end_idx = 2
+        brand_words = brand_words[:2]
+    
+    # Extract object type: next 2-4 words after brand
+    object_start_idx = max(brand_end_idx, len(brand_words))
+    
+    # Get core product words (limit to 2-4 words for concise object type)
+    object_words = words[object_start_idx:object_start_idx + 4]
+    
+    # Remove common adjectives from start of object type to get core noun
+    while object_words and object_words[0].lower() in non_brand_descriptors:
+        object_words = object_words[1:]
+    
+    # Limit object type to maximum 4 words for conciseness
+    object_words = object_words[:4]
+    
+    # Special case: if no brand found, first word might be brand if second word is descriptor
+    if not brand_words and len(words) >= 2:
+        if words[0][0].isupper() and words[1].lower() in non_brand_descriptors:
+            brand_words = [words[0]]
+            object_words = words[1:5]
+    
+    brand = ' '.join(brand_words).strip()
+    object_type = ' '.join(object_words).strip()
+    
+    # Fallback: if no object type extracted, use 2-3 words after brand
+    if not object_type and len(words) > len(brand_words):
+        remaining = words[len(brand_words):]
+        object_type = ' '.join(remaining[:3])
+    
+    # If still no brand but have object type, try extracting first capitalized word
+    if not brand and object_type:
+        parts = object_type.split()
+        if len(parts) > 1 and parts[0][0].isupper() and parts[0].lower() not in non_brand_descriptors:
+            brand = parts[0]
+            object_type = ' '.join(parts[1:])
+    
+    return brand, object_type
 
 
 def extract_single_item_details(text: str) -> Dict[str, Any]:
     """Extract item name, pack info, quantity, and unit from a catalog description (enhanced)."""
     default = {
         "item_name": "",
+        "brand_name": "",
+        "object_type": "",
         "quantity_value_raw": np.nan,
         "quantity_unit_raw": "",
         "packs_count": 1,
@@ -95,21 +214,15 @@ def extract_single_item_details(text: str) -> Dict[str, Any]:
         try:
             quantity_value = float(value_match.group(1))
             unit = unit_match.group(1).strip()
-            # If we found value/unit from the structured data, use that as primary
         except:
             pass
 
     # --- If no structured data found, try patterns in item name --- #
     if pd.isna(quantity_value):
-        # More comprehensive quantity patterns
         qty_patterns = [
-            # Pattern for "2 x 500g" or "3x100ml"
             r'(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)\s*(kg|g|mg|ml|l|litre|liter|ltr|fl\s*oz|oz|lb|ounce|pound)',
-            # Pattern for "500g" or "12 oz"
             r'(\d+(?:\.\d+)?)\s*(kg|g|mg|ml|l|litre|liter|ltr|fl\s*oz|oz|lb|ounce|pound)(?:\s|$|,)',
-            # Pattern for counts "16 count" or "12 ct"
             r'(\d+(?:\.\d+)?)\s*(count|ct|pcs|pieces|pack|packs|bottles|bars|units|cans|jars)',
-            # Pattern for measurements without space "500g" "12oz"
             r'(\d+(?:\.\d+)?)(kg|g|mg|ml|l|oz|lb)(?:\s|$|,)',
         ]
 
@@ -118,18 +231,18 @@ def extract_single_item_details(text: str) -> Dict[str, Any]:
             if match:
                 try:
                     groups = match.groups()
-                    if len(groups) == 3:  # 2x500g pattern
+                    if len(groups) == 3:
                         packs_count = float(groups[0])
                         quantity_value = float(groups[1])
                         unit = groups[2]
-                    else:  # 500g pattern
+                    else:
                         quantity_value = float(groups[0])
                         unit = groups[1] if len(groups) >= 2 else ""
                     break
                 except (ValueError, IndexError):
                     continue
 
-    # --- Pack count patterns (expanded) --- #
+    # --- Pack count patterns --- #
     pack_patterns = [
         r'[Pp]ack\s*(?:of\s*)?(\d+)',
         r'(\d+)\s*[xX]\s*[Pp]ack',
@@ -148,11 +261,10 @@ def extract_single_item_details(text: str) -> Dict[str, Any]:
             except:
                 pass
 
-    # --- Final fallback: extract any number+unit combination --- #
+    # --- Final fallback --- #
     if pd.isna(quantity_value) or not unit:
         all_matches = re.findall(r'(\d+(?:\.\d+)?)\s*(kg|g|mg|ml|l|litre|liter|ltr|fl\s*oz|oz|lb|ounce|pound|count|ct|pack|packs)', item_text, re.IGNORECASE)
         if all_matches:
-            # Use the first match that has both number and unit
             for match in all_matches:
                 if len(match) == 2 and match[1].strip():
                     try:
@@ -165,7 +277,6 @@ def extract_single_item_details(text: str) -> Dict[str, Any]:
     # --- Clean the item name --- #
     clean_name = item_text
     
-    # Remove quantity patterns
     patterns_to_remove = [
         r'\d+\s*[xX*×]\s*\d*\s*(?:kg|g|mg|ml|l|litre|liter|ltr|fl\s*oz|oz|lb|ounce|pound)',
         r'\d+(?:\.\d+)?\s*(?:kg|g|mg|ml|l|litre|liter|ltr|fl\s*oz|oz|lb|ounce|pound)',
@@ -178,16 +289,19 @@ def extract_single_item_details(text: str) -> Dict[str, Any]:
     for pattern in patterns_to_remove:
         clean_name = re.sub(pattern, '', clean_name, flags=re.IGNORECASE)
     
-    # Clean up extra spaces and punctuation
     clean_name = re.sub(r'\s{2,}', ' ', clean_name)
     clean_name = clean_name.strip(' ,.-|')
     
-    # If clean name is empty after processing, use original but clean it up
     if not clean_name.strip():
         clean_name = re.sub(r'\s{2,}', ' ', item_text).strip()
 
+    # --- Extract brand and object type --- #
+    brand_name, object_type = extract_brand_and_object(clean_name)
+
     details.update({
         "item_name": clean_name.strip(),
+        "brand_name": brand_name,
+        "object_type": object_type,
         "quantity_value_raw": quantity_value if not pd.isna(quantity_value) else np.nan,
         "quantity_unit_raw": unit.strip() if unit else "",
         "packs_count": int(packs_count if not pd.isna(packs_count) and packs_count > 0 else 1),
@@ -219,6 +333,8 @@ def extract_and_standardize_features(df: pd.DataFrame) -> pd.DataFrame:
 
     # Fill missing with safe defaults
     df['item_name'] = df['item_name'].fillna("").str.strip()
+    df['brand_name'] = df['brand_name'].fillna("").str.strip()
+    df['object_type'] = df['object_type'].fillna("").str.strip()
     df['quantity_unit_base'] = df['quantity_unit_base'].fillna("")
     df['quantity_value_base'] = df['quantity_value_base'].fillna(0)
     df['total_base_qty'] = df['total_base_qty'].fillna(0)
@@ -234,32 +350,34 @@ def extract_and_standardize_features(df: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------- Generate Clean CSV ---------------- #
 
-INPUT_FILE = "sample_test.csv"
-OUTPUT_FILE = "sample_test_cleaned.csv"
+INPUT_FILE = "./data/test/sample_test.csv"
+OUTPUT_FILE = "./data/test/sample_test_cleaned.csv"
 
 try:
     df_train = pd.read_csv(INPUT_FILE)
-    print(f" Loaded {len(df_train)} rows from {INPUT_FILE}")
+    print(f"✅ Loaded {len(df_train)} rows from {INPUT_FILE}")
 
     df_features = extract_and_standardize_features(df_train)
     
     # Show some statistics
-    print(f"\n Extraction Results:")
+    print(f"\n📊 Extraction Results:")
     print(f"Items with extracted names: {len(df_features[df_features['item_name'].str.len() > 0])}/{len(df_features)}")
+    print(f"Items with brand names: {len(df_features[df_features['brand_name'].str.len() > 0])}/{len(df_features)}")
+    print(f"Items with object types: {len(df_features[df_features['object_type'].str.len() > 0])}/{len(df_features)}")
     print(f"Items with quantity values: {len(df_features[~df_features['quantity_value_raw'].isna()])}/{len(df_features)}")
     print(f"Items with units: {len(df_features[df_features['quantity_unit_raw'].str.len() > 0])}/{len(df_features)}")
     
     df_features.to_csv(OUTPUT_FILE, index=False)
 
-    print(f"\n Clean dataset saved successfully as '{OUTPUT_FILE}'")
+    print(f"\n✅ Clean dataset saved successfully as '{OUTPUT_FILE}'")
     print(f"Columns in cleaned CSV: {list(df_features.columns)}")
     
     # Show a few examples
-    print(f"\n Sample of extracted data:")
-    sample_cols = ['item_name', 'quantity_value_raw', 'quantity_unit_raw', 'packs_count', 'quantity_value_base', 'quantity_unit_base']
-    print(df_features[sample_cols].head(10).to_string())
+    print(f"\n🔍 Sample of extracted data:")
+    sample_cols = ['item_name', 'brand_name', 'object_type', 'quantity_value_raw', 'quantity_unit_raw', 'packs_count']
+    print(df_features[sample_cols].head(15).to_string())
 
 except Exception as e:
-    print(f" Error: {e}")
+    print(f"❌ Error: {e}")
     import traceback
     traceback.print_exc()
