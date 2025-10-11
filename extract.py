@@ -350,8 +350,8 @@ def extract_and_standardize_features(df: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------- Generate Clean CSV ---------------- #
 
-INPUT_FILE = "./data/test/sample_test.csv"
-OUTPUT_FILE = "./data/test/sample_test_cleaned.csv"
+INPUT_FILE = "./data/test/test.csv"
+OUTPUT_FILE = "./data/test/test_cleaned.csv"
 
 try:
     df_train = pd.read_csv(INPUT_FILE)
