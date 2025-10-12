@@ -26,7 +26,6 @@ try:
 except ImportError:
     TENSORFLOW_AVAILABLE = False
 
-
 class SimpleNN(nn.Module):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
