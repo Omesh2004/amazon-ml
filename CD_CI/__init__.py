@@ -49,9 +49,19 @@ except ImportError:
     print("benchmark not importable.\n")
     exit()
 
+# NEW: Import automated train system
+try:
+    from .automodel_train import (
+        AutoTrain
+    )
+except ImportError:
+    print("automodel_train not importable. Train features disabled.\n")
+    # Don't exit, just disable train features
+    AutoModelTrain = None
+
 # NEW: Import automated deployment system
 try:
-    from .auto_model import (
+    from .automodel_deploy import (
         AutoModel,
         load_and_predict
     )
@@ -79,6 +89,9 @@ __all__ = [
     # System functions
     'check_framework_availability',
     'quick_start_example',
+
+    # Train functions
+    'AutoTrain',
 
     # Deployment functions
     'AutoModel',

@@ -1,8 +1,8 @@
 import joblib
-from CI import ModelBenchmark, check_framework_availability
-from CI.auto_model import load_and_predict
+from CD_CI import ModelBenchmark, check_framework_availability
+from CD_CI.automodel_deploy import load_and_predict
 import pandas as pd
-import models
+#import models
 
 #check_framework_availability
 
@@ -12,6 +12,9 @@ import models
 
 X_test: pd.DataFrame = joblib.load("X_test.pkl")
 y_test: pd.DataFrame = joblib.load("y_test.pkl")
+
+print(X_test.head())
+exit()
 
 # Benchmark object
 benchmark = ModelBenchmark()
@@ -26,13 +29,12 @@ benchmark.load_lightgbm_model('./models/lgbm_model.txt', 'lightgbm_model')
 
 # Compare performance
 benchmark.compare_models(X_test, y_test)
-benchmark.deploy_best_models()
 
 # Deploy best models
 deployment_summary = benchmark.deploy_best_models(n=5)
 
 # Auto-predict with deployed models
-deployment_df: pd.DataFrame = joblib.load("deployment_test.pkl")
-predictions = load_and_predict(deployment_df)
+# deployment_df: pd.DataFrame = joblib.load("deployment_test.pkl")
+# predictions = load_and_predict(deployment_df)
 
-print("✅ Done! for deployment_test.csv")
+# print("✅ Done! for deployment_test.csv")

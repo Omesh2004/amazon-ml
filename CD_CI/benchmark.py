@@ -94,21 +94,6 @@ except ImportError:
     exit()
 
 class ModelBenchmark:
-    """
-    A comprehensive benchmarking class for XGBoost, LightGBM, PyTorch, and TensorFlow models.
-
-    Features:
-    - Model loading from various formats (pickle, .pth, .h5, etc.)
-    - Performance timing and memory usage tracking
-    - Standardized prediction interface
-    - Model metadata storage
-    - Batch processing support
-    - LGBM support
-    - Segregated benchmarking for classification and regression
-    - Top N models visualization
-    - **NEW: Automated best models deployment**
-    """
-
     def __init__(self):
         self.models = {}
         self.performance_metrics = {}

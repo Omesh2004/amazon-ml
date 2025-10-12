@@ -1,6 +1,4 @@
 """
-CI/auto_model.py
-
 Simple auto model loader that:
 1. Reads deployment_summary.json to get best models info
 2. Loads models based on framework/type (not file extension)
@@ -14,9 +12,11 @@ from pathlib import Path
 from typing import Dict, Any, List
 from .benchmark import ModelBenchmark
 
+DEFAULT_PRICE = 8
+
 # Import models for PyTorch loading
 try:
-    import models
+    #import models
     MODELS_AVAILABLE = True
 except ImportError:
     print("⚠️  models package not available for PyTorch loading")
@@ -176,12 +176,17 @@ class AutoModel:
                 predictions[model_name] = preds
 
                 # Create CSV DataFrame
-                pred_df = pd.DataFrame({'prediction': preds})
+
+                pred_df = pd.DataFrame({'price': preds})
+                idx_df = pd.read_csv('../data/test/test.csv', usecols=['sample_id'])
 
                 # Save to ranked CSV file
                 csv_filename = f"deployed_{rank}.csv"
                 csv_path = output_path / csv_filename
+
+                pred_df = pd.concat([idx_df, pred_df], axis= 1)
                 pred_df.to_csv(csv_path, index=False)
+                pred_df.loc[pred_df['price'] < 0] = DEFAULT_PRICE
 
                 print(f"  ✅ Generated {len(preds)} predictions")
                 print(f"  📊 Stats: min={preds.min():.4f}, max={preds.max():.4f}, mean={preds.mean():.4f}")
