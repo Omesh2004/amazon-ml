@@ -6,7 +6,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 from sklearn.metrics import (
     accuracy_score, f1_score, recall_score, precision_score, roc_auc_score,
-    confusion_matrix, ConfusionMatrixDisplay, 
+    confusion_matrix, ConfusionMatrixDisplay,
     classification_report,
     mean_squared_error, mean_absolute_error, r2_score,
     log_loss, balanced_accuracy_score
@@ -16,9 +16,18 @@ RESULTS: Dict[str, Dict] = {}
 
 _EMPTY_ARRAY = np.array(0)
 
+_ERR_VAL = 1e-12
+
+###### Custom Metrics ######
+def smape(y_true, y_pred):
+    """Symmetric Mean Absolute Percentage Error"""
+    return np.mean(2.0 * np.abs(y_pred - y_true) / (np.abs(y_true) + np.abs(y_pred) + _ERR_VAL)) * 100
+
+###### ###### ###### ######
+
 def detect_problem_type(y_test: ArrayLike, y_preds: ArrayLike) -> str:
     """
-    Automatically detect if the problem is binary classification, 
+    Automatically detect if the problem is binary classification,
     multiclass classification, or regression
     """
     y_test = np.array(y_test)
@@ -38,7 +47,7 @@ def detect_problem_type(y_test: ArrayLike, y_preds: ArrayLike) -> str:
         return 'multiclass'
 
 def benchmark_classification_model(y_test: ArrayLike, y_preds: ArrayLike, y_probs: ArrayLike = _EMPTY_ARRAY,
-                                 model_name: str = "classification_model", store_results: bool = True, 
+                                 model_name: str = "classification_model", store_results: bool = True,
                                  confusion_matrix_display: bool = False, detailed_report: bool = False):
     """
     Enhanced classification benchmarking supporting both binary and multiclass
@@ -66,7 +75,10 @@ def benchmark_classification_model(y_test: ArrayLike, y_preds: ArrayLike, y_prob
 
         # ROC AUC for binary classification
         if y_probs is not None:
-            metrics['roc_auc'] = roc_auc_score(y_test, y_probs)
+            try:
+                metrics['roc_auc'] = roc_auc_score(y_test, y_probs)
+            except ValueError:
+                metrics['roc_auc'] = np.nan
         else:
             try:
                 metrics['roc_auc'] = roc_auc_score(y_test, y_preds)
@@ -123,7 +135,7 @@ def benchmark_classification_model(y_test: ArrayLike, y_preds: ArrayLike, y_prob
 
     return metrics
 
-def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike, 
+def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike,
                              model_name: str = "regression_model", store_results: bool = True,
                              plot_predictions: bool = False):
     """
@@ -138,8 +150,16 @@ def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike,
     metrics['mae'] = mean_absolute_error(y_test, y_preds)
     metrics['r2'] = r2_score(y_test, y_preds)
 
+
     # Additional metrics
-    metrics['mape'] = np.mean(np.abs((y_test - y_preds) / y_test)) * 100  # Mean Absolute Percentage Error
+    metrics['smape'] = smape(y_test, y_preds)
+
+    # Handle division by zero in MAPE calculation
+    non_zero_mask = y_test != 0
+    if np.any(non_zero_mask):
+        metrics['mape'] = np.mean(np.abs((y_test[non_zero_mask] - y_preds[non_zero_mask]) / y_test[non_zero_mask])) * 100
+    else:
+        metrics['mape'] = np.nan
 
     if store_results:
         RESULTS[model_name] = metrics
@@ -147,7 +167,8 @@ def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike,
     # Print results
     print(f"{model_name} (regression):")
     for metric, value in metrics.items():
-        print(f"  {metric}: {value:.4f}")
+        if not np.isnan(value):
+            print(f"  {metric}: {value:.4f}")
 
     # Plot predictions vs actual
     if plot_predictions:
@@ -162,7 +183,7 @@ def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike,
     return metrics
 
 def benchmark_model(y_test: ArrayLike, y_preds: ArrayLike, y_probs: ArrayLike = _EMPTY_ARRAY,
-                   model_name: str = "model", store_results: bool = True, 
+                   model_name: str = "model", store_results: bool = True,
                    confusion_matrix_display: bool = False, detailed_report: bool = False,
                    plot_predictions: bool = False):
     """
@@ -172,11 +193,118 @@ def benchmark_model(y_test: ArrayLike, y_preds: ArrayLike, y_probs: ArrayLike = 
     problem_type = detect_problem_type(y_test, y_preds)
 
     if problem_type == 'regression':
-        return benchmark_regression_model(y_test, y_preds, model_name, 
+        return benchmark_regression_model(y_test, y_preds, model_name,
                                         store_results, plot_predictions)
     else:
-        return benchmark_classification_model(y_test, y_preds, y_probs, model_name, 
+        return benchmark_classification_model(y_test, y_preds, y_probs, model_name,
                                             store_results, confusion_matrix_display, detailed_report)
+
+def create_top_models_chart(results_dict: Dict[str, Dict], n: int = 5, metric: str|None = None, 
+                           save_path: str|None = None) -> Dict[str, Any]:
+    """
+    Create a bar chart visualization of top N models by specified metric
+
+    Args:
+        results_dict: Dictionary of model results
+        n: Number of top models to show
+        metric: Metric to rank by (auto-detected if None)
+        save_path: Path to save the chart (optional)
+
+    Returns:
+        Dictionary with chart data and metadata
+    """
+    if not results_dict:
+        print("❌ No results to visualize")
+        return {}
+
+    # Auto-detect metric based on available metrics
+    if metric is None:
+        # Check if it's regression or classification
+        sample_metrics = list(results_dict.values())[0]
+        if 'mse' in sample_metrics:
+            metric = 'mse'  # Lower is better for regression
+            ascending = True
+        else:
+            metric = 'accuracy'  # Higher is better for classification
+            ascending = False
+    else:
+        # Determine if lower is better
+        loss_metrics = ['mse', 'rmse', 'mae', 'log_loss', 'mape']
+        ascending = metric.lower() in loss_metrics
+
+    # Filter and sort results
+    valid_results = {name: metrics for name, metrics in results_dict.items() 
+                    if metric in metrics and not np.isnan(metrics[metric])}
+
+    if not valid_results:
+        print(f"❌ No models found with metric '{metric}'")
+        return {}
+
+    sorted_results = sorted(valid_results.items(), 
+                          key=lambda x: x[1][metric], 
+                          reverse=not ascending)
+
+    top_n_results = dict(sorted_results[:n])
+
+    # Create visualization
+    model_names = list(top_n_results.keys())
+    metric_values = [top_n_results[name][metric] for name in model_names]
+
+    # Create figure
+    plt.figure(figsize=(12, 8))
+
+    # Create bar plot with different colors
+    colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f']
+    bars = plt.bar(range(len(model_names)), metric_values, 
+                  color=colors[:len(model_names)])
+
+    # Customize plot
+    plt.title(f'Top {min(n, len(model_names))} Models by {metric.upper()}', 
+             fontsize=16, fontweight='bold', pad=20)
+    plt.xlabel('Models', fontsize=12, fontweight='bold')
+    plt.ylabel(f'{metric.upper()}', fontsize=12, fontweight='bold')
+
+    # Set x-axis labels
+    plt.xticks(range(len(model_names)), model_names, rotation=45, ha='right')
+
+    # Add value labels on bars
+    for i, (bar, value) in enumerate(zip(bars, metric_values)):
+        height = bar.get_height()
+        plt.text(bar.get_x() + bar.get_width()/2, 
+                height + (max(metric_values) - min(metric_values)) * 0.01,
+                f'{value:.4f}', ha='center', va='bottom', fontweight='bold')
+
+    # Add grid for better readability
+    plt.grid(axis='y', alpha=0.3, linestyle='--')
+
+    # Adjust layout
+    plt.tight_layout()
+
+    # Save if path provided
+    if save_path:
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        print(f"📊 Chart saved to: {save_path}")
+
+    plt.show()
+
+    # Return chart data
+    chart_data = {
+        'metric': metric,
+        'ranking_order': 'ascending' if ascending else 'descending',
+        'top_models': [],
+        'chart_saved': save_path is not None,
+        'chart_path': save_path
+    }
+
+    for rank, (model_name, metrics) in enumerate(top_n_results.items(), 1):
+        chart_data['top_models'].append({
+            'rank': rank,
+            'model_name': model_name,
+            'metric_value': metrics[metric],
+            'all_metrics': metrics
+        })
+
+    return chart_data
 
 def print_result(save_results: bool = False, filename: str = "results.txt"):
     """
@@ -242,3 +370,51 @@ def clear_results():
     global RESULTS
     RESULTS = {}
     print("All benchmark results cleared.")
+
+def get_best_models(metric: str|None = None, n: int = 5) -> Dict[str, Any]:
+    """
+    Get the best N models based on specified metric with automatic detection
+
+    Args:
+        metric: Metric to rank by (auto-detected if None)
+        n: Number of top models to return
+
+    Returns:
+        Dictionary with best models information
+    """
+    if not RESULTS:
+        print("No benchmark results available.")
+        return {}
+
+    # Auto-detect metric
+    if metric is None:
+        sample_metrics = list(RESULTS.values())[0]
+        if 'mse' in sample_metrics:
+            metric = 'mse'
+            ascending = True
+        else:
+            metric = 'accuracy'
+            ascending = False
+    else:
+        loss_metrics = ['mse', 'rmse', 'mae', 'log_loss', 'mape']
+        ascending = metric.lower() in loss_metrics
+
+    # Filter and sort
+    valid_results = {name: metrics for name, metrics in RESULTS.items() 
+                    if metric in metrics and not np.isnan(metrics[metric])}
+
+    if not valid_results:
+        return {}
+
+    sorted_results = sorted(valid_results.items(), 
+                          key=lambda x: x[1][metric], 
+                          reverse=not ascending)
+
+    best_models = dict(sorted_results[:n])
+
+    return {
+        'best_models': best_models,
+        'ranking_metric': metric,
+        'ranking_order': 'ascending' if ascending else 'descending',
+        'total_models': len(RESULTS)
+    }
