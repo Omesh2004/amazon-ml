@@ -21,3 +21,4 @@ benchmark.load_xgboost_model('./weights/xgb_model.json', model_name="same_model"
 
 # Compare performance
 results = benchmark.compare_models(X_test, y_test)
+benchmark.save_benchmark_report()
