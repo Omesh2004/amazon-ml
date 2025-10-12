@@ -12,12 +12,12 @@ from xgboost import DMatrix
 X_test = joblib.load("X_test.pkl")
 y_test = joblib.load("y_test.pkl")
 
-# Benchmark all variants
+# Benchmark object
 benchmark = ModelBenchmark()
-benchmark.load_xgboost_model('./weights/xgb_model.json')
-benchmark.load_xgboost_model('./weights/xgb_model.json', model_name="same_model")
 
-X_test = DMatrix(X_test)
+# Benchmark all variants
+benchmark.load_xgboost_model('./weights/xgb_model.json', 'xgboost_model')
+benchmark.load_xgboost_model('./weights/xgb_model.json', model_name="same_model")
 
 # Compare performance
 results = benchmark.compare_models(X_test, y_test)
