@@ -1,14 +1,16 @@
 from typing import Union, Dict, Any, Tuple, Optional, Literal
-
 from numpy.typing import ArrayLike
 import numpy as np
-from pandas import DataFrame
 
+from pandas import DataFrame
 import time
 import json
 import joblib
 
 import matplotlib.pyplot as plt
+import os
+import shutil
+from pathlib import Path
 
 # Core ML libraries
 try:
@@ -70,6 +72,9 @@ results = benchmark.compare_models(X_test, y_test)
 # Show top N models with visualization
 benchmark.show_top_models(n=5, save_plot=True)
 
+# NEW: Deploy best models automatically
+benchmark.deploy_best_models(n=5, base_models_dir='trained_models')
+
 # Save detailed report
 benchmark.save_benchmark_report('benchmark_results.json')
 """
@@ -77,7 +82,13 @@ benchmark.save_benchmark_report('benchmark_results.json')
 
 # Import the stats module
 try:
-    from .stats_enhanced import benchmark_model, benchmark_classification_model, benchmark_regression_model, RESULTS, print_result, detect_problem_type
+    from .stats_enhanced import ( 
+        benchmark_classification_model, 
+        benchmark_regression_model, 
+        print_result, 
+        detect_problem_type,
+        RESULTS
+        )
 except ImportError:
     print("stats_enhanced not importable in benchmark.\n")
     exit()
@@ -95,6 +106,7 @@ class ModelBenchmark:
     - LGBM support
     - Segregated benchmarking for classification and regression
     - Top N models visualization
+    - **NEW: Automated best models deployment**
     """
 
     def __init__(self):
@@ -102,6 +114,7 @@ class ModelBenchmark:
         self.performance_metrics = {}
         self.model_metadata = {}
         self.problem_type = None
+        self.model_file_paths = {}  # Track original file paths for deployment
 
     def load_xgboost_model(self, model_path: str, model_name: str = "xgboost_model") -> bool:
         """Load XGBoost model from file or accept model object directly"""
@@ -109,7 +122,9 @@ class ModelBenchmark:
             raise ImportError("XGBoost is not installed")
 
         try:
+            original_path = None
             if isinstance(model_path, str):
+                original_path = model_path  # Store original path
                 if model_path.endswith('.pkl'):
                     with open(model_path, 'rb') as f:
                         model = joblib.load(f)
@@ -129,6 +144,10 @@ class ModelBenchmark:
                 'framework': 'XGBoost'
             }
 
+            # Store original file path for later deployment
+            if original_path:
+                self.model_file_paths[model_name] = original_path
+
             # Store metadata
             if hasattr(model, 'get_params'):
                 self.model_metadata[model_name] = getattr(model, 'get_params')()
@@ -146,7 +165,9 @@ class ModelBenchmark:
             raise ImportError("LightGBM is not installed")
 
         try:
+            original_path = None
             if isinstance(model_path, str):
+                original_path = model_path  # Store original path
                 if model_path.endswith('.pkl'):
                     with open(model_path, 'rb') as f:
                         model = joblib.load(f)
@@ -163,6 +184,10 @@ class ModelBenchmark:
                 'type': 'lightgbm', 
                 'framework': 'LightGBM'
             }
+
+            # Store original file path for later deployment
+            if original_path:
+                self.model_file_paths[model_name] = original_path
 
             # Store metadata
             if hasattr(model, 'params'):
@@ -185,6 +210,9 @@ class ModelBenchmark:
 
         try:
             if weights_path:
+                # Store weights path for deployment
+                self.model_file_paths[model_name] = weights_path
+
                 # Load weights from file
                 if device == "cuda" and torch.cuda.is_available():
                     model.load_state_dict(torch.load(weights_path))
@@ -220,46 +248,6 @@ class ModelBenchmark:
         except Exception as e:
             print(f"✗ Error loading PyTorch model: {e}")
             return False
-
-    '''
-    def load_tensorflow_model(self, model_path: Union[str, Any],
-                            model_name: str = "tensorflow_model") -> bool:
-        """Load TensorFlow/Keras model"""
-        if not TENSORFLOW_AVAILABLE:
-            raise ImportError("TensorFlow is not installed")
-
-        try:
-            if isinstance(model_path, str):
-                # Load from file
-                if model_path.endswith('.h5') or model_path.endswith('.keras'):
-                    model = tf.keras.models.load_model(model_path)  # type: ignore
-                else:
-                    model = tf.saved_model.load(model_path)
-            else:
-                # Assume it's already a model object
-                model = model_path
-
-            self.models[model_name] = {
-                'model': model,
-                'type': 'tensorflow',
-                'framework': 'TensorFlow'
-            }
-
-            # Store metadata
-            if hasattr(model, 'count_params'):
-                total_params = getattr(model, 'count_params')()
-                self.model_metadata[model_name] = {
-                    'total_parameters': total_params,
-                    'model_summary': str(getattr(model, 'summary')()) if hasattr(model, 'summary') else None
-                }
-
-            print(f"✓ TensorFlow model '{model_name}' loaded successfully")
-            return True
-
-        except Exception as e:
-            print(f"✗ Error loading TensorFlow model: {e}")
-            return False
-    '''
 
     def predict(self, model_name: str, X_test: ArrayLike,
                return_probabilities: bool = False) -> np.ndarray:
@@ -306,8 +294,8 @@ class ModelBenchmark:
                 # Convert to tensor
                 if(isinstance(X_test, DataFrame)):
                     X_test = X_test.to_numpy() # type: ignore
-
                 X_test = torch.FloatTensor(X_test)
+
                 if device == 'cuda':
                     X_test = X_test.cuda()
 
@@ -346,83 +334,9 @@ class ModelBenchmark:
             'prediction_time': end_time - start_time,
         })
 
-        print(f"⏱️{model_name} prediction time: {end_time - start_time:.4f}s")
+        print(f"⏱️ {model_name} prediction time: {end_time - start_time:.4f}s")
 
         return predictions
-
-    def benchmark_classification_models(self, X_test: ArrayLike, y_test: ArrayLike,
-                                      confusion_matrix_display: bool = False,
-                                      return_probabilities: bool = False) -> Dict[str, Dict]:
-        """Benchmark all loaded models for classification"""
-        print("\n" + "="*60)
-        print("🔍 CLASSIFICATION BENCHMARKING")
-        print("="*60)
-
-        if not self.models:
-            print("❌ No models loaded for comparison")
-            return {}
-
-        classification_results = {}
-
-        for model_name in self.models:
-            try:
-                print(f"\n🔧 Benchmarking classification model: {model_name}")
-                print(f"   Framework: {self.models[model_name]['framework']}")
-
-                # Make predictions
-                y_pred = self.predict(model_name, X_test, return_probabilities)
-
-                # Use dedicated classification benchmarking
-                if return_probabilities:
-                    y_pred_binary = (y_pred > 0.5).astype(int)
-                    metrics = benchmark_classification_model(
-                        y_test, y_pred_binary, y_pred, model_name=model_name,
-                        store_results=True, confusion_matrix_display=confusion_matrix_display
-                    )
-                else:
-                    metrics = benchmark_classification_model(
-                        y_test, y_pred, model_name=model_name,
-                        store_results=True, confusion_matrix_display=confusion_matrix_display
-                    )
-
-                classification_results[model_name] = metrics
-
-            except Exception as e:
-                print(f"❌ Failed to benchmark {model_name}: {e}")
-        return classification_results
-
-    def benchmark_regression_models(self, X_test: ArrayLike, y_test: ArrayLike,
-                                   plot_predictions: bool = False) -> Dict[str, Dict]:
-        """Benchmark all loaded models for regression"""
-        print("\n" + "="*60)
-        print("📈 REGRESSION BENCHMARKING")
-        print("="*60)
-
-        if not self.models:
-            print("❌ No models loaded for comparison")
-            return {}
-
-        regression_results = {}
-
-        for model_name in self.models:
-            try:
-                print(f"\n🔧 Benchmarking regression model: {model_name}")
-                print(f"   Framework: {self.models[model_name]['framework']}")
-
-                # Make predictions
-                y_pred = self.predict(model_name, X_test, return_probabilities=False)
-
-                # Use dedicated regression benchmarking
-                metrics = benchmark_regression_model(
-                    y_test, y_pred, model_name=model_name,
-                    store_results=True, plot_predictions=plot_predictions
-                )
-
-                regression_results[model_name] = metrics
-
-            except Exception as e:
-                print(f"❌ Failed to benchmark {model_name}: {e}")
-        return regression_results
 
     def benchmark_model(self, model_name: str, X_test: ArrayLike, y_test: ArrayLike,
                        confusion_matrix_display: bool = False,
@@ -449,10 +363,11 @@ class ModelBenchmark:
             if return_probabilities:
                 y_pred_binary = (y_pred > 0.5).astype(int)
                 benchmark_classification_model(y_test, y_pred_binary, y_pred, model_name=model_name,
-                    store_results=True, confusion_matrix_display=confusion_matrix_display)
+                                            store_results=True, confusion_matrix_display=confusion_matrix_display)
             else:
                 benchmark_classification_model(y_test, y_pred, model_name=model_name,
-                    store_results=True, confusion_matrix_display=confusion_matrix_display)
+                                            store_results=True, confusion_matrix_display=confusion_matrix_display)
+
         return RESULTS[model_name]
 
     def compare_models(self, X_test: ArrayLike, y_test: ArrayLike, problem_type: Literal['regression', 'binary', 'multiclass']|None = None,
@@ -489,7 +404,7 @@ class ModelBenchmark:
 
         return RESULTS
 
-    def show_top_models(self, n: int = 5, metric: str|None = None, save_plot: bool = False, 
+    def show_top_models(self, n: int = 5, metric: str|None = None, save_plot: bool = False,
                        filename: str = "top_models.png") -> Dict[str, Any]:
         """
         Display top N models with lowest losses in bar graphs and save to JSON report
@@ -521,7 +436,7 @@ class ModelBenchmark:
             ascending = metric.lower() in loss_metrics
 
         # Filter models that have the specified metric
-        valid_results = {name: metrics for name, metrics in RESULTS.items() 
+        valid_results = {name: metrics for name, metrics in RESULTS.items()
                         if metric in metrics and not np.isnan(metrics[metric])}
 
         if not valid_results:
@@ -529,8 +444,8 @@ class ModelBenchmark:
             return {}
 
         # Sort by metric and get top N
-        sorted_results = sorted(valid_results.items(), 
-                              key=lambda x: x[1][metric], 
+        sorted_results = sorted(valid_results.items(),
+                              key=lambda x: x[1][metric],
                               reverse=not ascending)
 
         top_n_results = dict(sorted_results[:n])
@@ -543,11 +458,11 @@ class ModelBenchmark:
         plt.figure(figsize=(12, 8))
 
         # Create bar plot
-        bars = plt.bar(range(len(model_names)), metric_values, 
+        bars = plt.bar(range(len(model_names)), metric_values,
                       color=['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd'][:len(model_names)])
 
         # Customize plot
-        plt.title(f'Top {min(n, len(model_names))} Models by {metric.upper()}', 
+        plt.title(f'Top {min(n, len(model_names))} Models by {metric.upper()}',
                  fontsize=16, fontweight='bold', pad=20)
         plt.xlabel('Models', fontsize=12, fontweight='bold')
         plt.ylabel(f'{metric.upper()}', fontsize=12, fontweight='bold')
@@ -605,6 +520,165 @@ class ModelBenchmark:
             top_models_data['top_models'].append(model_data)
 
         return top_models_data
+
+    def get_best_models_for_deployment(self, n: int = 5) -> list[Dict[str, Any]]:
+        """
+        Get top N models ranked by priority: SMAPE -> R² -> MSE
+
+        Args:
+            n: Number of best models to return (default: 5)
+
+        Returns:
+            List of model info dictionaries sorted by performance
+        """
+        if not RESULTS:
+            print("❌ No benchmark results available. Run compare_models() first.")
+            return []
+
+        print(f"\n🔍 Selecting top {n} models for deployment...")
+        print("📊 Ranking priority: SMAPE (lower) → R² (higher) → MSE (lower)")
+
+        # Create a comprehensive ranking system
+        model_scores = {}
+
+        for model_name, metrics in RESULTS.items():
+            score = 0
+            ranking_info = []
+
+            # Priority 1: SMAPE (lower is better)
+            if 'smape' in metrics and not np.isnan(metrics['smape']):
+                score += metrics['smape'] * 1000  # Weight: 1000
+                ranking_info.append(f"SMAPE: {metrics['smape']:.4f}")
+
+            # Priority 2: R² (higher is better, so subtract from large number)
+            if 'r2' in metrics and not np.isnan(metrics['r2']):
+                score += (1 - metrics['r2']) * 100  # Weight: 100 
+                ranking_info.append(f"R²: {metrics['r2']:.4f}")
+
+            # Priority 3: MSE (lower is better)
+            if 'mse' in metrics and not np.isnan(metrics['mse']):
+                score += metrics['mse'] * 1  # Weight: 1
+                ranking_info.append(f"MSE: {metrics['mse']:.4f}")
+
+            if ranking_info:  # Only include models with valid metrics
+                model_scores[model_name] = {
+                    'composite_score': score,
+                    'metrics': metrics,
+                    'ranking_info': ' | '.join(ranking_info)
+                }
+
+        if not model_scores:
+            print("❌ No models with valid regression metrics found")
+            return []
+
+        # Sort by composite score (lower is better)
+        sorted_models = sorted(model_scores.items(), key=lambda x: x[1]['composite_score'])
+
+        # Get top N models
+        best_models = []
+        for rank, (model_name, score_info) in enumerate(sorted_models[:n], 1):
+            model_info = {
+                'rank': rank,
+                'model_name': model_name,
+                'framework': self.models.get(model_name, {}).get('framework', 'Unknown'),
+                'composite_score': score_info['composite_score'],
+                'metrics': score_info['metrics'],
+                'ranking_info': score_info['ranking_info'],
+                'file_path': self.model_file_paths.get(model_name),
+                'model_type': self.models.get(model_name, {}).get('type', 'unknown')
+            }
+            best_models.append(model_info)
+
+            print(f"  {rank}. {model_name:25s} | {model_info['framework']:10s} | {score_info['ranking_info']}")
+
+        return best_models
+
+    def deploy_best_models(self, n: int = 5, base_models_dir: str = "models", deployment_folder: str = "best_models") -> Dict[str, Any]:
+        """
+        Deploy top N models to models/best_models/, overwriting previous contents,
+        and write deployment_summary.json with model info from RESULTS.
+        """
+        print(f"\n🚀 Deploying top {n} models...")
+
+        # Get best models using existing method
+        best_models = self.get_best_models_for_deployment(n)
+
+        if not best_models:
+            print("❌ No models available for deployment")
+            return {"success": 0, "fail": 0, "deployed_models": []}
+
+        # Setup deployment directory (clean slate)
+        deploy_dir = Path(base_models_dir) / deployment_folder
+        if deploy_dir.exists():
+            shutil.rmtree(deploy_dir)
+        deploy_dir.mkdir(parents=True)
+
+        summary = {
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "deployed_models": [],
+            "success": 0,
+            "fail": 0
+        }
+
+        for model_info in best_models:
+            model_name = model_info["model_name"]
+            rank = model_info["rank"]
+
+            print(f"📦 Deploying Rank {rank}: {model_name}")
+
+            # Create model folder
+            model_folder = deploy_dir / f"rank_{rank}_{model_name}"
+            model_folder.mkdir(exist_ok=True)
+
+            record = {
+                "name": model_name,
+                "rank": rank, 
+                "framework": model_info["framework"],
+                "model_type": model_info["model_type"],
+                "metrics": model_info["metrics"],
+                "files": [],
+                "status": "fail"
+            }
+
+            try:
+                # Get original file path from tracked paths
+                original_path = self.model_file_paths.get(model_name)
+
+                if original_path and Path(original_path).exists():
+                    src_file = Path(original_path)
+                    dst_file = model_folder / src_file.name
+
+                    # Copy the model file
+                    shutil.copy2(src_file, dst_file)
+                    record["files"].append(src_file.name)
+                    record["status"] = "success"
+
+                    print(f"  ✅ Copied {src_file.name}")
+                    summary["success"] += 1
+                else:
+                    record["status"] = "fail"
+                    record["error"] = f"Original file not found: {original_path}"
+                    print(f"  ❌ File not found: {original_path}")
+                    summary["fail"] += 1
+
+            except Exception as e:
+                record["status"] = "fail"
+                record["error"] = str(e)
+                print(f"  ❌ Error copying {model_name}: {e}")
+                summary["fail"] += 1
+
+            summary["deployed_models"].append(record)
+
+        # Save deployment summary
+        summary_path = deploy_dir / "deployment_summary.json"
+        with open(summary_path, "w") as f:
+            json.dump(summary, f, indent=2, default=str)
+
+        print(f"\n📊 Deployment Summary:")
+        print(f"  ✅ Success: {summary['success']}")
+        print(f"  ❌ Failed: {summary['fail']}")
+        print(f"  📄 Summary saved: {summary_path}")
+        return summary
 
     def save_benchmark_report(self, filename: str = "benchmark_report.json"):
         """Save comprehensive benchmark report with top models analysis"""
