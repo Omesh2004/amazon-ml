@@ -5,8 +5,7 @@ import numpy as np
 
 import time
 import json
-import pickle
-from pathlib import Path
+import joblib
 
 # Core ML libraries
 try:
@@ -59,7 +58,7 @@ benchmark.load_xgboost_model('path/to/xgb_model.pkl', 'XGBoost_Model')
 # benchmark.load_tensorflow_model('path/to/tf_model.h5', 'TensorFlow_Model')
 
 # Run comparison
-results = benchmark.compare_models(X_test, y_test, batch_size=64)
+results = benchmark.compare_models(X_test, y_test)
 
 # Save detailed report
 benchmark.save_benchmark_report('benchmark_results.json')
@@ -99,7 +98,7 @@ class ModelBenchmark:
             if isinstance(model_path, str):
                 if model_path.endswith('.pkl'):
                     with open(model_path, 'rb') as f:
-                        model = pickle.load(f)
+                        model = joblib.load(f)
                 elif model_path.endswith('.json'):
                     model = xgb.Booster()
                     model.load_model(model_path)
@@ -211,9 +210,10 @@ class ModelBenchmark:
             return False
     '''
 
-    def predict(self, model_name: str, X_test: ArrayLike|DMatrix, 
-               batch_size: int = 32, return_probabilities: bool = False) -> np.ndarray:
+    def predict(self, model_name: str, X_test: ArrayLike, 
+                return_probabilities: bool = False) -> np.ndarray:
         """Make predictions with the specified model"""
+
         if model_name not in self.models:
             raise ValueError(f"Model '{model_name}' not found")
 
@@ -221,29 +221,20 @@ class ModelBenchmark:
         model = model_info['model']
         model_type = model_info['type']
 
-        if(model_type != 'xgboost'):
-            X_test = np.array(X_test)
-
-        len_X_test = -1
-        if(isinstance(X_test, DMatrix)):
-            len_X_test = X_test.num_row() # type: ignore
-        else:
-            len_X_test = len(X_test) # type: ignore
-
-        start_time = time.time()
+        start_time = time.perf_counter()
 
         try:
             if model_type == 'xgboost':
-                if hasattr(model, 'predict'):
+                if(model_info['framework'] == 'XGBoost'):
+                    # XGBoost Booster
+                    dtest = xgb.DMatrix(X_test)
+                    predictions = model.predict(dtest)
+                else:
                     # Scikit-learn style XGBoost
                     if return_probabilities and hasattr(model, 'predict_proba'):
                         predictions = model.predict_proba(X_test)[:, 1]  # Binary classification
                     else:
                         predictions = model.predict(X_test)
-                else:
-                    # XGBoost Booster
-                    dtest = xgb.DMatrix(X_test)
-                    predictions = model.predict(dtest)
 
             elif model_type == 'pytorch':
                 model.eval()
@@ -258,32 +249,29 @@ class ModelBenchmark:
 
                 predictions = []
                 with torch.no_grad():
-                    for i in range(0, len_X_test, batch_size):
-                        batch = X_test[i:i+batch_size]
-                        output = model(batch)
-
-                        if return_probabilities:
-                            output = torch.softmax(output, dim=1)
-                            predictions.append(output.cpu().numpy())
-                        else:
-                            predictions.append(torch.argmax(output, dim=1).cpu().numpy())
+                    output = model(X_test)
+                    if return_probabilities:
+                        output = torch.softmax(output, dim=1)
+                        predictions.append(output.cpu().numpy())
+                    else:
+                        predictions.append(torch.argmax(output, dim=1).cpu().numpy())
 
                 predictions = np.concatenate(predictions)
 
             elif model_type == 'tensorflow':
                 if return_probabilities:
-                    predictions = model.predict(X_test, batch_size=batch_size)
+                    predictions = model.predict(X_test)
                     if predictions.shape[1] > 1:
                         predictions = predictions[:, 1]  # Binary classification
                 else:
-                    predictions = model.predict(X_test, batch_size=batch_size)
+                    predictions = model.predict(X_test)
                     predictions = np.argmax(predictions, axis=1)
 
         except Exception as e:
             print(f"✗ Error during prediction with {model_name}: {e}")
             raise
 
-        end_time = time.time()
+        end_time = time.perf_counter()
 
         # Store performance metrics
         if model_name not in self.performance_metrics:
@@ -291,54 +279,42 @@ class ModelBenchmark:
 
         self.performance_metrics[model_name].append({
             'prediction_time': end_time - start_time,
-            'samples_processed': len_X_test,
-            'batch_size': batch_size,
-            'throughput': len_X_test / (end_time - start_time)
         })
 
-        print(f"⏱️  {model_name} prediction time: {end_time - start_time:.4f}s for {len_X_test} samples")
-        print(f"📈 Throughput: {len_X_test / (end_time - start_time):.2f} samples/second")
+        print(f"⏱️{model_name} prediction time: {end_time - start_time:.4f}s")
 
         return predictions
 
-    def benchmark_model(self, model_name: str, X_test: ArrayLike|DMatrix, y_test: ArrayLike,
-                       batch_size: int = 32, confusion_matrix_display: bool = False,
+    def benchmark_model(self, model_name: str, X_test: ArrayLike, y_test: ArrayLike,
+                       confusion_matrix_display: bool = False,
                        return_probabilities: bool = False) -> Dict[str, float]|None:
         """Run full benchmark including predictions and metrics calculation"""
 
-        len_X_test = -1
-        if(isinstance(X_test, DMatrix)):
-            len_X_test = X_test.num_row() # type: ignore
-        else:
-            len_X_test = len(X_test) # type: ignore
-
         print(f"\n🔧 Benchmarking model: {model_name}")
         print(f"   Framework: {self.models[model_name]['framework']}")
-        print(f"   Test samples: {len_X_test}")
 
         # Make predictions
         try:
-            y_pred = self.predict(model_name, X_test, batch_size, return_probabilities)
+            y_pred = self.predict(model_name, X_test, return_probabilities)
 
             # If probabilities were returned for ROC, convert to binary predictions for other metrics
             if return_probabilities:
                 y_pred_binary = (y_pred > 0.5).astype(int)
                 # Use benchmark_model with probabilities for ROC calculation
-                benchmark_model(y_test, y_pred, model_name, 
+                benchmark_model(y_test, y_pred, model_name=model_name, 
                               store_results=True, confusion_matrix_display=confusion_matrix_display)
             else:
-                benchmark_model(y_test, y_pred, model_name, 
+                benchmark_model(y_test, y_pred, model_name=model_name, 
                           store_results=True, confusion_matrix_display=confusion_matrix_display)
 
         except Exception as e:
             print(f"❌ Failed to benchmark {model_name}: {e}")
             return None
+        
+        return RESULTS[model_name]
 
-        # TODO update RESULTS WORKING
-        #return RESULTS[model_name]
-
-    def compare_models(self, X_test: ArrayLike|DMatrix, y_test: ArrayLike, 
-                      batch_size: int = 32, save_results: bool = False) -> Dict[str, Dict]:
+    def compare_models(self, X_test: ArrayLike, y_test: ArrayLike, 
+                    save_results: bool = False) -> Dict[str, Dict]:
         """Benchmark all loaded models and compare results"""
 
         print("\n" + "="*60)
@@ -351,7 +327,7 @@ class ModelBenchmark:
 
         # Benchmark each model
         for model_name in self.models:
-            self.benchmark_model(model_name, X_test, y_test, batch_size)
+            self.benchmark_model(model_name, X_test, y_test)
 
         # Print comparison results
         print("\n" + "="*60)
@@ -366,7 +342,6 @@ class ModelBenchmark:
                 latest_metrics = metrics_list[-1]
                 print(f"  {model_name}:")
                 print(f"    - Prediction time: {latest_metrics['prediction_time']:.4f}s")
-                print(f"    - Throughput: {latest_metrics['throughput']:.2f} samples/sec")
 
         return RESULTS
 

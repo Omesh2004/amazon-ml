@@ -1,3 +1,5 @@
+from typing import Union, Dict, Any, Tuple, Optional
+
 from numpy.typing import ArrayLike
 import numpy as np
 
@@ -10,7 +12,7 @@ from sklearn.metrics import (
     log_loss, balanced_accuracy_score
 )
 
-RESULTS = {}
+RESULTS: Dict[str, Dict] = {}
 
 _EMPTY_ARRAY = np.array(0)
 
@@ -183,10 +185,6 @@ def print_result(save_results: bool = False, filename: str = "results.txt"):
     if not RESULTS:
         print("No benchmark results to display.")
         return
-
-    print("\n" + "="*60)
-    print("📊 BENCHMARK RESULTS")
-    print("="*60)
 
     if save_results:
         with open(filename, "w") as fp:
