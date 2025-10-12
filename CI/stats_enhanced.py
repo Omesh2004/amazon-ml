@@ -1,5 +1,4 @@
 from typing import Union, Dict, Any, Tuple, Optional
-
 from numpy.typing import ArrayLike
 import numpy as np
 
@@ -12,10 +11,44 @@ from sklearn.metrics import (
     log_loss, balanced_accuracy_score
 )
 
-RESULTS: Dict[str, Dict] = {}
+import joblib
+from pathlib import Path
+
+# Initialize RESULTS with persistent storage
+def load_persistent_results():
+    """Load RESULTS from ./CI/RESULTS.pkl with fallback"""
+    ci_dir = Path("./CI")
+    results_file = ci_dir / "RESULTS.pkl"
+    ci_dir.mkdir(exist_ok=True)
+
+    try:
+        if results_file.exists():
+            results = joblib.load(results_file)
+            print(f"📂 Loaded {len(results)} historical results from {results_file}")
+            return results
+        else:
+            print("📂 No historical results found, starting fresh")
+            return {}
+    except Exception as e:
+        print(f"⚠️  Error loading results: {e}")
+        return {}
+
+def save_persistent_results(results: Dict[str, Dict]):
+    """Save RESULTS to ./CI/RESULTS.pkl"""
+    ci_dir = Path("./CI")
+    results_file = ci_dir / "RESULTS.pkl"
+    ci_dir.mkdir(exist_ok=True)
+
+    try:
+        joblib.dump(results, results_file)
+        print(f"💾 Saved {len(results)} results to {results_file}")
+    except Exception as e:
+        print(f"❌ Error saving results: {e}")
+
+# Load persistent RESULTS
+RESULTS: Dict[str, Dict] = load_persistent_results()
 
 _EMPTY_ARRAY = np.array(0)
-
 _ERR_VAL = 1e-12
 
 ###### Custom Metrics ######
@@ -23,6 +56,9 @@ def smape(y_true, y_pred):
     """Symmetric Mean Absolute Percentage Error"""
     return np.mean(2.0 * np.abs(y_pred - y_true) / (np.abs(y_true) + np.abs(y_pred) + _ERR_VAL)) * 100
 
+def mape(y_true, y_pred):
+    """Mean Absolute Percentage Error"""
+    return np.mean(np.abs(y_pred - y_true) / (np.abs(y_true) + _ERR_VAL)) * 100
 ###### ###### ###### ######
 
 def detect_problem_type(y_test: ArrayLike, y_preds: ArrayLike) -> str:
@@ -113,6 +149,8 @@ def benchmark_classification_model(y_test: ArrayLike, y_preds: ArrayLike, y_prob
 
     if store_results:
         RESULTS[model_name] = metrics
+        # Auto-save to persistent storage
+        save_persistent_results(RESULTS)
 
     # Print results
     print(f"{model_name} ({problem_type} classification):")
@@ -150,19 +188,14 @@ def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike,
     metrics['mae'] = mean_absolute_error(y_test, y_preds)
     metrics['r2'] = r2_score(y_test, y_preds)
 
-
     # Additional metrics
     metrics['smape'] = smape(y_test, y_preds)
-
-    # Handle division by zero in MAPE calculation
-    non_zero_mask = y_test != 0
-    if np.any(non_zero_mask):
-        metrics['mape'] = np.mean(np.abs((y_test[non_zero_mask] - y_preds[non_zero_mask]) / y_test[non_zero_mask])) * 100
-    else:
-        metrics['mape'] = np.nan
+    metrics['mape'] = mape(y_test, y_preds)
 
     if store_results:
         RESULTS[model_name] = metrics
+        # Auto-save to persistent storage
+        save_persistent_results(RESULTS)
 
     # Print results
     print(f"{model_name} (regression):")
@@ -182,24 +215,7 @@ def benchmark_regression_model(y_test: ArrayLike, y_preds: ArrayLike,
 
     return metrics
 
-def benchmark_model(y_test: ArrayLike, y_preds: ArrayLike, y_probs: ArrayLike = _EMPTY_ARRAY,
-                   model_name: str = "model", store_results: bool = True,
-                   confusion_matrix_display: bool = False, detailed_report: bool = False,
-                   plot_predictions: bool = False):
-    """
-    Universal benchmarking function that automatically detects problem type
-    and calls appropriate benchmarking function
-    """
-    problem_type = detect_problem_type(y_test, y_preds)
-
-    if problem_type == 'regression':
-        return benchmark_regression_model(y_test, y_preds, model_name,
-                                        store_results, plot_predictions)
-    else:
-        return benchmark_classification_model(y_test, y_preds, y_probs, model_name,
-                                            store_results, confusion_matrix_display, detailed_report)
-
-def create_top_models_chart(results_dict: Dict[str, Dict], n: int = 5, metric: str|None = None, 
+def create_top_models_chart(results_dict: Dict[str, Dict], n: int = 5, metric: str|None = None,
                            save_path: str|None = None) -> Dict[str, Any]:
     """
     Create a bar chart visualization of top N models by specified metric
@@ -229,19 +245,19 @@ def create_top_models_chart(results_dict: Dict[str, Dict], n: int = 5, metric: s
             ascending = False
     else:
         # Determine if lower is better
-        loss_metrics = ['mse', 'rmse', 'mae', 'log_loss', 'mape']
+        loss_metrics = ['mse', 'rmse', 'mae', 'log_loss', 'mape', 'smape']
         ascending = metric.lower() in loss_metrics
 
     # Filter and sort results
-    valid_results = {name: metrics for name, metrics in results_dict.items() 
+    valid_results = {name: metrics for name, metrics in results_dict.items()
                     if metric in metrics and not np.isnan(metrics[metric])}
 
     if not valid_results:
         print(f"❌ No models found with metric '{metric}'")
         return {}
 
-    sorted_results = sorted(valid_results.items(), 
-                          key=lambda x: x[1][metric], 
+    sorted_results = sorted(valid_results.items(),
+                          key=lambda x: x[1][metric],
                           reverse=not ascending)
 
     top_n_results = dict(sorted_results[:n])
@@ -255,11 +271,11 @@ def create_top_models_chart(results_dict: Dict[str, Dict], n: int = 5, metric: s
 
     # Create bar plot with different colors
     colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f']
-    bars = plt.bar(range(len(model_names)), metric_values, 
+    bars = plt.bar(range(len(model_names)), metric_values,
                   color=colors[:len(model_names)])
 
     # Customize plot
-    plt.title(f'Top {min(n, len(model_names))} Models by {metric.upper()}', 
+    plt.title(f'Top {min(n, len(model_names))} Models by {metric.upper()}',
              fontsize=16, fontweight='bold', pad=20)
     plt.xlabel('Models', fontsize=12, fontweight='bold')
     plt.ylabel(f'{metric.upper()}', fontsize=12, fontweight='bold')
@@ -270,7 +286,7 @@ def create_top_models_chart(results_dict: Dict[str, Dict], n: int = 5, metric: s
     # Add value labels on bars
     for i, (bar, value) in enumerate(zip(bars, metric_values)):
         height = bar.get_height()
-        plt.text(bar.get_x() + bar.get_width()/2, 
+        plt.text(bar.get_x() + bar.get_width()/2,
                 height + (max(metric_values) - min(metric_values)) * 0.01,
                 f'{value:.4f}', ha='center', va='bottom', fontweight='bold')
 
@@ -345,7 +361,7 @@ def compare_models(metric: str = 'accuracy', ascending: bool = False) -> dict:
         return {}
 
     # Filter models that have the specified metric
-    valid_results = {name: metrics for name, metrics in RESULTS.items() 
+    valid_results = {name: metrics for name, metrics in RESULTS.items()
                     if metric in metrics and not np.isnan(metrics[metric])}
 
     if not valid_results:
@@ -353,8 +369,8 @@ def compare_models(metric: str = 'accuracy', ascending: bool = False) -> dict:
         return {}
 
     # Sort by metric
-    sorted_results = sorted(valid_results.items(), 
-                          key=lambda x: x[1][metric], 
+    sorted_results = sorted(valid_results.items(),
+                          key=lambda x: x[1][metric],
                           reverse=not ascending)
 
     print(f"\n🏆 MODEL RANKING BY {metric.upper()}:")
@@ -366,55 +382,15 @@ def compare_models(metric: str = 'accuracy', ascending: bool = False) -> dict:
     return dict(sorted_results)
 
 def clear_results():
-    """Clear all stored results"""
+    """Clear all stored results and persistent storage"""
     global RESULTS
     RESULTS = {}
+
+    # Also clear persistent storage
+    ci_dir = Path("./CI")
+    results_file = ci_dir / "RESULTS.pkl"
+    if results_file.exists():
+        results_file.unlink()
+        print("🗑️  Cleared persistent results file")
+
     print("All benchmark results cleared.")
-
-def get_best_models(metric: str|None = None, n: int = 5) -> Dict[str, Any]:
-    """
-    Get the best N models based on specified metric with automatic detection
-
-    Args:
-        metric: Metric to rank by (auto-detected if None)
-        n: Number of top models to return
-
-    Returns:
-        Dictionary with best models information
-    """
-    if not RESULTS:
-        print("No benchmark results available.")
-        return {}
-
-    # Auto-detect metric
-    if metric is None:
-        sample_metrics = list(RESULTS.values())[0]
-        if 'mse' in sample_metrics:
-            metric = 'mse'
-            ascending = True
-        else:
-            metric = 'accuracy'
-            ascending = False
-    else:
-        loss_metrics = ['mse', 'rmse', 'mae', 'log_loss', 'mape']
-        ascending = metric.lower() in loss_metrics
-
-    # Filter and sort
-    valid_results = {name: metrics for name, metrics in RESULTS.items() 
-                    if metric in metrics and not np.isnan(metrics[metric])}
-
-    if not valid_results:
-        return {}
-
-    sorted_results = sorted(valid_results.items(), 
-                          key=lambda x: x[1][metric], 
-                          reverse=not ascending)
-
-    best_models = dict(sorted_results[:n])
-
-    return {
-        'best_models': best_models,
-        'ranking_metric': metric,
-        'ranking_order': 'ascending' if ascending else 'descending',
-        'total_models': len(RESULTS)
-    }
