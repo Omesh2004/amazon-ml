@@ -16,7 +16,7 @@ DEFAULT_PRICE = 8
 
 # Import models for PyTorch loading
 try:
-    #import models
+    import model
     MODELS_AVAILABLE = True
 except ImportError:
     print("⚠️  models package not available for PyTorch loading")
@@ -27,7 +27,7 @@ class AutoModel:
     Simple auto model loader that reads deployment_summary.json and loads best models
     """
 
-    def __init__(self, models_dir: str = "models", deployment_folder: str = "best_models"):
+    def __init__(self, models_dir: str = "../models", deployment_folder: str = "best_models"):
         self.models_dir = Path(models_dir)
         self.deployment_dir = self.models_dir / deployment_folder
         self.benchmark = ModelBenchmark()
@@ -64,16 +64,20 @@ class AutoModel:
             model_name = model_record["name"]
             rank = model_record["rank"]
             framework = model_record.get("framework", "Unknown")
+
+            # Model class for torch
+            klass = model_record.get("class", "Unknown")
             model_type = model_record.get("model_type", "unknown")
 
             # Find model folder and files
             model_folder = self.deployment_dir / f"rank_{rank}_{model_name}"
+            print("Hello?", model_folder)
             if not model_folder.exists():
                 print(f"  ❌ Model folder not found: {model_folder}")
                 continue
 
             # Find model files
-            model_files = [f for f in model_folder.iterdir() if f.is_file() and f.suffix != '.json']
+            model_files = [f for f in model_folder.iterdir() if f.is_file()]
 
             if not model_files:
                 print(f"  ❌ No model files found in {model_folder}")
@@ -95,26 +99,14 @@ class AutoModel:
                 elif framework == "PyTorch" and model_type == "pytorch":
                     if MODELS_AVAILABLE:
                         # Create model architecture - you may need to adjust input_dim
-                        mlp_model = models.MLPRegressor(input_dim=10)  # Default, adjust as needed
-                        loaded = self.benchmark.load_pytorch_model(mlp_model, str(model_file), model_name)
+                        class_obj = model.__dict__[klass]()
+                        loaded = self.benchmark.load_pytorch_model(class_obj, str(model_file), model_name)
                     else:
                         print(f"    ❌ models package not available for PyTorch loading")
 
                 else:
-                    # Fallback: try to detect by file extension as last resort
-                    ext = model_file.suffix.lower()
-                    if ext == '.pkl':
-                        # Try XGBoost first, then LightGBM
-                        loaded = self.benchmark.load_xgboost_model(str(model_file), model_name)
-                        if not loaded:
-                            loaded = self.benchmark.load_lightgbm_model(str(model_file), model_name)
-                    elif ext == '.txt':
-                        loaded = self.benchmark.load_lightgbm_model(str(model_file), model_name)
-                    elif ext == '.json':
-                        loaded = self.benchmark.load_xgboost_model(str(model_file), model_name)
-                    elif ext == '.pth' and MODELS_AVAILABLE:
-                        mlp_model = models.MLPRegressor(input_dim=10)
-                        loaded = self.benchmark.load_pytorch_model(mlp_model, str(model_file), model_name)
+                    print("    ❌ models not loadable from just extension.")
+                    raise 
 
                 if loaded:
                     self.loaded_models[model_name] = {
@@ -178,7 +170,7 @@ class AutoModel:
                 # Create CSV DataFrame
 
                 pred_df = pd.DataFrame({'price': preds})
-                idx_df = pd.read_csv('../data/test/test.csv', usecols=['sample_id'])
+                idx_df = pd.read_csv('./data/test/test.csv', usecols=['sample_id'])
 
                 # Save to ranked CSV file
                 csv_filename = f"deployed_{rank}.csv"

@@ -9,4 +9,5 @@ tensorflow
 xgboost
 lightgbm
 
+ipykernel
 tqdm

@@ -1,5 +1,17 @@
 """ Model classes """
 # Core ML libraries
+
+import numpy as np
+import pandas as pd
+import os
+from PIL import Image
+
+##### For input features
+import joblib
+dt = joblib.load('X_train.pkl')
+INPUT_FEATURE = dt.shape[1]
+
+
 try:
     import xgboost as xgb
     XGBOOST_AVAILABLE = True
@@ -15,6 +27,7 @@ except ImportError:
 try:
     import torch
     import torch.nn as nn
+    from torch import cuda, device, tensor, stack, cat, float32
     PYTORCH_AVAILABLE = True
 except ImportError:
     PYTORCH_AVAILABLE = False
@@ -26,25 +39,23 @@ try:
 except ImportError:
     TENSORFLOW_AVAILABLE = False
 
-class SimpleNN(nn.Module):
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
 
 
-class MLPRegressor(nn.Module):
-    def __init__(self, input_dim, hidden_dims=[512,256,128], dropout=0.2):
-        super().__init__()
-        layers = []
-        dims = [input_dim] + hidden_dims
-        for i in range(len(hidden_dims)):
-            layers.append(nn.Linear(dims[i], dims[i+1]))
-            layers.append(nn.BatchNorm1d(dims[i+1]))
-            layers.append(nn.ReLU(inplace=True))
-            layers.append(nn.Dropout(dropout))
-        layers.append(nn.Linear(dims[-1], 1))
-        self.net = nn.Sequential(*layers)
+
+class MLP(nn.Module):
+    def __init__(self, input_features = INPUT_FEATURE):
+        super(MLP,self).__init__()
+        self.ff1=nn.Sequential(
+            nn.Linear(input_features,128),
+            nn.GELU(),
+            nn.Linear(128,32),
+            nn.GELU(),
+            nn.Linear(32,1),
+            nn.GELU()
+        )
+
     def forward(self, x):
-        return self.net(x)
+        return self.ff1(x)
 
 if __name__ == "__main__":
     print("ML Framework Availability:")
