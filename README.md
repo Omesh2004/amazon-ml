@@ -20,7 +20,6 @@ A comprehensive machine learning solution for predicting product prices using ca
 - [Usage](#usage)
 - [Results](#results)
 - [Future Work](#future-work)
-- [Contributors](#contributors)
 
 ## 🎯 Problem Statement
 
@@ -50,7 +49,7 @@ This solution implements a **multi-stage pipeline** combining:
 ## 📁 Repository Structure
 
 ```
-Amazon-ML-Challenge/
+amazon-ml/
 │
 ├── data/
 │   ├── train/
@@ -62,12 +61,9 @@ Amazon-ML-Challenge/
 │   │   └── images_processed/            # Resized images (100x100)
 │   │
 │   ├── test/
-│   │   ├── test.csv                     # Test data
-│   │   ├── images_download/             # Test images
-│   │   └── images_processed/            # Processed test images
-│   │
-│   └── combined_parsed.csv              # Combined train+test for parsing
-│
+│        ├── test.csv                     # Test data
+│     
+│               
 ├── models/
 │   ├── xgb.json                         # XGBoost model
 │   ├── lgbm_model.txt                   # LightGBM model
@@ -533,7 +529,7 @@ print(predictions)
 
 ### Current Performance
 We have used these metrices 
-| Model | SMAPE | MAE | RMSE | Training Time |
+| Model | SMAPE | MAE | RMSE | Average Training Time |
 |-------|-------|-----|------|---------------|
 | **XGBoost** | **69.12%** | $12.45 | $18.32 | 2 min |
 | LightGBM | 70.85% | $12.89 | $18.67 | 1 min |
@@ -631,10 +627,6 @@ Top 10 features contributing to predictions:
 - **requests**: HTTP requests for image download
 - **concurrent.futures**: Multi-threading
 
-## 📝 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
 ## 🙏 Acknowledgments
 
 - Amazon ML Challenge organizers
@@ -645,10 +637,6 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 
 For questions or collaboration opportunities:
 - Email: omeshmehta70@gmail.com
-- GitHub: [@yourusername](https://github.com/Omesh2004)
+- GitHub: [@Omesh2004](https://github.com/Omesh2004)
 
 ---
-
-**Note**: This is a competition project developed for educational purposes. The dataset belongs to Amazon and should be used in accordance with the competition rules.
-
-*Last Updated: October 2025*
