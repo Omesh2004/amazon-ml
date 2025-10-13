@@ -42,7 +42,7 @@ This solution implements a **multi-stage pipeline** combining:
 5. **Automated Testing Pipeline**: Framework for model benchmarking and deployment
 
 ### Key Achievements
-- **SMAPE Score**: 69.12% (XGBoost baseline)
+- **SMAPE Score**: 61.12% (XGBoost baseline)
 - **Features Extracted**: Brand, item type, quantity, state (solid/liquid), pack size
 - **Images Processed**: 75,000+ product images with concurrent downloading
 - **Model Variants**: 3 gradient boosting models + 1 deep learning model
