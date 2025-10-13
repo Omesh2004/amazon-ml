@@ -93,6 +93,72 @@ except ImportError:
     print("stats_enhanced not importable in benchmark.\n")
     exit()
 
+##########################################
+from PIL import Image
+from torch import float32
+
+device = 'cuda' if(torch.cuda.is_available()) else 'cpu'
+
+class CNN_Block(nn.Module):
+    def __init__(self):
+        super(CNN_Block,self).__init__()
+        self.training = False
+
+        self.cn=nn.Sequential(
+            nn.Conv2d(in_channels=3,out_channels=32,kernel_size=3),
+            nn.ReLU(inplace=True),
+            nn.BatchNorm2d(num_features=32),
+            nn.AvgPool2d(kernel_size=2,stride=2),
+
+            nn.Conv2d(in_channels=32,out_channels=16,kernel_size=3),
+            nn.ReLU(inplace=True),
+            nn.BatchNorm2d(num_features=16),
+            nn.AvgPool2d(kernel_size=2,stride=2),
+
+            nn.Conv2d(in_channels=16,out_channels=8,kernel_size=3),
+            nn.ReLU(inplace=True),
+            nn.BatchNorm2d(num_features=8),
+            nn.AvgPool2d(kernel_size=2,stride=2),
+
+            nn.Flatten(),
+
+            nn.Linear(800,64),
+            nn.GELU(),
+            nn.BatchNorm1d(num_features=64),
+            nn.Linear(64,32),
+            nn.GELU(),
+        )
+
+    def forward(self,x):
+        #Naively Extracting
+        images=[]
+
+        for i in range(x.size(0)):
+            image_name=str(int(x[i].item()))+'.jpg'
+            if(self.training):
+                image_path='./data/train/images_processed/'+image_name
+            else:
+                image_path='./data/test/images_processed/'+image_name
+
+            if os.path.exists(image_path):
+                try:
+                    image=torch.tensor(np.array(np.split(np.array(Image.open(image_path)),indices_or_sections=3,axis=2)),dtype=float32).squeeze(-1).to(device)
+                    images.append(image)
+                except:
+                    image=np.zeros((3,100,100)).to(device) # type: ignore
+                    images.append(image)
+            else:
+                image=np.zeros((3,100,100)).to(device) # type: ignore
+                images.append(image)
+
+        image_tensor=torch.stack(images).to(device)
+
+        return self.cn(image_tensor)
+    
+CNN_FEATURE_EXTRACTOR = CNN_Block()
+CNN_FEATURE_EXTRACTOR.eval()
+##########################################
+
 class ModelBenchmark:
     def __init__(self):
         self.models = {}
@@ -101,7 +167,7 @@ class ModelBenchmark:
         self.problem_type = None
         self.model_file_paths = {}  # Track original file paths for deployment
 
-    def load_xgboost_model(self, model_path: str, model_name: str = "xgboost_model") -> bool:
+    def load_xgboost_model(self, model_path: str|xgb.Booster, model_name: str = "xgboost_model") -> bool:
         """Load XGBoost model from file or accept model object directly"""
         if not XGBOOST_AVAILABLE:
             raise ImportError("XGBoost is not installed")
@@ -126,6 +192,7 @@ class ModelBenchmark:
             self.models[model_name] = {
                 'model': model,
                 'type': 'xgboost',
+                'class': str(model.__class__.__name__),
                 'framework': 'XGBoost'
             }
 
@@ -144,7 +211,7 @@ class ModelBenchmark:
             print(f"✗ Error loading XGBoost model: {e}")
             return False
 
-    def load_lightgbm_model(self, model_path: Union[str, Any], model_name: str = "lightgbm_model") -> bool:
+    def load_lightgbm_model(self, model_path: str|lgb.Booster, model_name: str = "lightgbm_model") -> bool:
         """Load LightGBM model from file or accept model object directly"""
         if not LIGHTGBM_AVAILABLE:
             raise ImportError("LightGBM is not installed")
@@ -167,6 +234,7 @@ class ModelBenchmark:
             self.models[model_name] = {
                 'model': model,
                 'type': 'lightgbm', 
+                'class': str(model.__class__.__name__),
                 'framework': 'LightGBM'
             }
 
@@ -210,6 +278,7 @@ class ModelBenchmark:
             self.models[model_name] = {
                 'model': model,
                 'type': 'pytorch',
+                'class': str(model.__class__.__name__),
                 'framework': 'PyTorch',
                 'device': device
             }
@@ -234,6 +303,7 @@ class ModelBenchmark:
             print(f"✗ Error loading PyTorch model: {e}")
             return False
 
+    # TODO changes for image processing
     def predict(self, model_name: str, X_test: ArrayLike,
                return_probabilities: bool = False) -> np.ndarray:
         """Make predictions with the specified model"""
@@ -566,6 +636,7 @@ class ModelBenchmark:
                 'rank': rank,
                 'model_name': model_name,
                 'framework': self.models.get(model_name, {}).get('framework', 'Unknown'),
+                'class': self.models.get(model_name, {}).get('class', 'Unknown'),
                 'composite_score': score_info['composite_score'],
                 'metrics': score_info['metrics'],
                 'ranking_info': score_info['ranking_info'],
@@ -619,6 +690,7 @@ class ModelBenchmark:
                 "name": model_name,
                 "rank": rank, 
                 "framework": model_info["framework"],
+                "class": model_info['class'],
                 "model_type": model_info["model_type"],
                 "metrics": model_info["metrics"],
                 "files": [],

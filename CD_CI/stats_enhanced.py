@@ -11,13 +11,15 @@ from sklearn.metrics import (
     log_loss, balanced_accuracy_score
 )
 
+FOLDER_BASE = "./CD_CI"
+
 import joblib
 from pathlib import Path
 
 # Initialize RESULTS with persistent storage
 def load_persistent_results():
-    """Load RESULTS from ./CI/RESULTS.pkl with fallback"""
-    ci_dir = Path("./CI")
+    """Load RESULTS from ...RESULTS.pkl with fallback"""
+    ci_dir = Path(FOLDER_BASE)
     results_file = ci_dir / "RESULTS.pkl"
     ci_dir.mkdir(exist_ok=True)
 
@@ -34,8 +36,8 @@ def load_persistent_results():
         return {}
 
 def save_persistent_results(results: Dict[str, Dict]):
-    """Save RESULTS to ./CI/RESULTS.pkl"""
-    ci_dir = Path("./CI")
+    """Save RESULTS to ...RESULTS.pkl"""
+    ci_dir = Path(FOLDER_BASE)
     results_file = ci_dir / "RESULTS.pkl"
     ci_dir.mkdir(exist_ok=True)
 
