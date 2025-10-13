@@ -7,7 +7,7 @@
 
 A comprehensive machine learning solution for predicting product prices using catalog content, product metadata, and computer vision techniques. This project was developed for the Amazon ML Challenge, achieving competitive performance through ensemble methods and multi-modal feature engineering.
 
-## 📋 Table of Contents
+## 📋 Sequence of discussion
 
 - [Problem Statement](#problem-statement)
 - [Project Overview](#project-overview)
